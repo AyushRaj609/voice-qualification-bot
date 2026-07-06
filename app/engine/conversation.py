@@ -13,11 +13,11 @@ from app.engine.orchestrator import app_graph
 logger = logging.getLogger("voice_bot")
 
 class ConversationEngine:
-    """Core manager handling session flows, transitions, and conversational prompt generation via LangGraph."""
+    """Manages the screening session state, transition flows, and STT/TTS coordination."""
 
     @classmethod
     def start_session(cls, workflow: str) -> Tuple[BotSession, str, Optional[str]]:
-        """Initializes a screening session, generates greeting audio, and updates state."""
+        """Starts a new session, runs the initial prompt node, and generates the greeting audio."""
         session = SessionStore.create(workflow)
         
         # Invoke LangGraph starting node with empty history
@@ -54,10 +54,10 @@ class ConversationEngine:
         text_answer: Optional[str] = None, 
         audio_bytes: Optional[bytes] = None
     ) -> Tuple[BotSession, str, Optional[str], str]:
-        """Processes user input, updates state, and returns the next question or outcome."""
+        """Handles a user response (audio or text), runs guardrails, queries the LLM, and returns the next reply."""
         workflow = session.workflow
         
-        # 1. Transcribe audio if provided, else use text
+        # 1. Transcribe audio if provided, else fall back to text input
         transcript = ""
         if audio_bytes and len(audio_bytes) > 0:
             transcript = SpeechToTextService.transcribe(audio_bytes)
@@ -68,14 +68,14 @@ class ConversationEngine:
         if not transcript.strip():
             transcript = "[Silence]"
 
-        # 2. Safety & Guardrail Checks
+        # 2. Local Safety & Guardrail Checks
         if OpenAIService.check_guardrails(transcript):
             logger.warning(f"Guardrail violation detected! SessionID: {session.session_id} | Transcript: '{transcript}'")
             session.invalid_attempts += 1
             if session.invalid_attempts >= RETRY_LIMIT:
                 return cls._handle_limit_reached(session, transcript)
             
-            # Keep previous assistant message text to repeat it
+            # Repeat the last question if they went off-topic
             last_bot_reply = "Could you please clarify that?"
             if session.chat_history:
                 assistant_msgs = [m for m in session.chat_history if m["role"] == "assistant"]
@@ -84,7 +84,8 @@ class ConversationEngine:
             
             polished = f"I'm here to help with this qualification process. Let's continue. {last_bot_reply}"
             audio = TextToSpeechService.synthesize(polished)
-            # Append user guardrail attempt and assistant repeat response to history
+            
+            # Save the guardrail attempt and assistant repeat response in history
             session.chat_history.append({"role": "user", "text": transcript})
             session.chat_history.append({"role": "assistant", "text": polished})
             SessionStore.update(session)
@@ -130,20 +131,19 @@ class ConversationEngine:
         # Update remaining session attributes
         session.result = result_state.get("qualification_result") if status == "COMPLETED" else None
         if session.result == "HOT_LEAD" or session.result == "ELIGIBLE":
-            # Map the exact status names for streamlit/stat cards compatibility
+            # Map status names for UI dashboard compatibility
             session.result = "Qualified" if workflow == "lead_qualifier" else "Eligible"
         elif session.result == "NOT_QUALIFIED":
             session.result = "Not Qualified"
         
-        # Store other keys
-        session.answers[len(session.chat_history)] = transcript  # Dummy key just to register activity
+        session.answers[len(session.chat_history)] = transcript  # Track activity marker
         
         SessionStore.update(session)
         return session, polished, audio, transcript
 
     @classmethod
     def _handle_limit_reached(cls, session: BotSession, last_transcript: str) -> Tuple[BotSession, str, Optional[str], str]:
-        """Ends session due to maximum validation retries exceeded."""
+        """Ends the call if the user repeatedly triggers guardrails."""
         session.current_state = "END"
         session.result = "Failed Validation"
         session.end_time = time.time()

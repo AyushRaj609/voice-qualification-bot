@@ -9,11 +9,11 @@ from app.core.config_manager import ConfigurationManager
 logger = logging.getLogger("voice_bot")
 
 class SpeechToTextService:
-    """Service to transcribe recorded audio into text using Google Gemini with key rotation, falling back to Whisper."""
+    """Transcribes voice recordings using Gemini (or Whisper as a fallback)."""
 
     @classmethod
     def transcribe(cls, audio_bytes: bytes) -> str:
-        """Sends audio bytes to Gemini for transcription, trying rotated keys on 429 errors."""
+        """Converts audio bytes to text, trying rotated keys if we hit limits."""
         if not audio_bytes or len(audio_bytes) < 100:
             logger.warning("Empty or too small audio payload. Skipping STT.")
             return ""
@@ -21,7 +21,7 @@ class SpeechToTextService:
         mime_type = cls._detect_mime_type(audio_bytes)
         model = ConfigurationManager.get_gemini_stt_model()
         
-        # We try up to 4 times (for our 4 keys)
+        # Try each available API key in case of rate limits
         max_attempts = 4
         for attempt in range(max_attempts):
             client = GeminiService.get_client(force_rotate=(attempt > 0))
@@ -44,9 +44,8 @@ class SpeechToTextService:
                     return transcript
             except Exception as e:
                 logger.warning(f"Gemini Speech-to-Text attempt {attempt+1} failed with error: {e}")
-                # Rotate and try again
 
-        # Fallback to OpenAI Whisper as the last resort
+        # Use Whisper if all Gemini keys are exhausted
         logger.info("STT: All Gemini keys failed. Trying OpenAI Whisper fallback...")
         transcript = cls._openai_whisper_transcribe(audio_bytes)
         if transcript:
@@ -57,7 +56,7 @@ class SpeechToTextService:
 
     @classmethod
     def _openai_whisper_transcribe(cls, audio_bytes: bytes) -> str:
-        """Transcribes audio using OpenAI Whisper API as fallback."""
+        """Whisper transcription fallback."""
         try:
             from openai import OpenAI
             key = ConfigurationManager.get_openai_api_key()
@@ -102,7 +101,7 @@ class SpeechToTextService:
 
     @classmethod
     def _detect_mime_type(cls, audio_bytes: bytes) -> str:
-        """Detects the audio format from file header bytes."""
+        """Checks header bytes to guess the audio format."""
         if audio_bytes[:4] == b"RIFF":
             return "audio/wav"
         if audio_bytes[:4] == b"OggS":

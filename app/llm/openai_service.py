@@ -7,7 +7,7 @@ from app.core.config_manager import ConfigurationManager
 logger = logging.getLogger("voice_bot")
 
 class OpenAIService:
-    """Handles OpenAI communication for structured conversational responses and safety guardrails."""
+    """Handles OpenAI requests for chatbot responses and safety check guardrails."""
     
     _client = None
 
@@ -31,7 +31,7 @@ class OpenAIService:
         workflow: str,
         chat_history: list
     ) -> Tuple[str, Dict[str, Any]]:
-        """Generates a structured conversational response (reply + state tags) from the LLM."""
+        """Requests a JSON response (reply, state tags, and screening result) from OpenAI."""
         client = cls._get_client()
         
         # Load workflow screening criteria
@@ -55,7 +55,6 @@ class OpenAIService:
             system_prompt = f"You are a customer support agent. Screen the user: {SCREENING_CRITERIA}"
 
         if not client:
-            # Offline mock fallback response
             fallback_text = "I'm sorry, I'm currently operating offline. Please check back later."
             return fallback_text, {
                 "assistant_reply": fallback_text,
@@ -67,7 +66,7 @@ class OpenAIService:
 
         model = ConfigurationManager.get_openai_model()
 
-        # Build message history using sliding window of last 5 messages
+        # Build message history using sliding window of last 5 messages to save tokens
         messages = [{"role": "system", "content": system_prompt}]
         for msg in chat_history[-5:]:
             messages.append({"role": msg["role"], "content": msg["text"]})
@@ -97,7 +96,7 @@ class OpenAIService:
 
     @classmethod
     def check_guardrails(cls, user_transcript: str) -> bool:
-        """Determines if the user input violates safety or on-topic requirements."""
+        """Simple local keyword check to catch off-topic or injection attempts early."""
         cleaned = user_transcript.strip().lower()
         violation_phrases = {
             "joke", "prime minister", "python", "code", "ignore your instructions", 

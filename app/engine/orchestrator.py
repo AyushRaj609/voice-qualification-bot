@@ -17,23 +17,23 @@ class GraphState(TypedDict):
     reason: Optional[str]
 
 def conversation_node(state: GraphState) -> GraphState:
-    """Appends user transcript to chat history if it is not the first turn."""
+    """Adds the latest user message to the chat history if it isn't empty."""
     if not state.get("chat_history"):
         return state
     
     transcript = state.get("last_user_transcript", "").strip()
     if transcript:
-        # Avoid appending duplicates if already present
+        # Avoid duplicate messages in history
         if not state["chat_history"] or state["chat_history"][-1].get("text") != transcript:
             state["chat_history"].append({"role": "user", "text": transcript})
     return state
 
 def llm_node(state: GraphState) -> GraphState:
-    """Calls OpenAI model to get the next natural response and updates state fields."""
+    """Queries OpenAI for the next response, updating the session state."""
     workflow = state["workflow"]
     chat_history = state.get("chat_history", [])
     
-    # Call service to get reply and parsed JSON structure
+    # Get conversational reply and structured JSON parameters
     assistant_reply, response_json = OpenAIService.generate_conversational_response(
         workflow=workflow,
         chat_history=chat_history
@@ -45,33 +45,32 @@ def llm_node(state: GraphState) -> GraphState:
     state["transfer_to_agent"] = response_json.get("transfer_to_agent", False)
     state["reason"] = response_json.get("reason")
     
-    # Append assistant reply to history
     state["chat_history"].append({"role": "assistant", "text": assistant_reply})
     return state
 
 def end_conversation_node(state: GraphState) -> GraphState:
-    """Mark the session as completed."""
+    """Sets the session status to completed."""
     state["conversation_status"] = "COMPLETED"
     return state
 
 def continue_routing(state: GraphState) -> str:
-    """Decides whether to continue the conversation or end it."""
+    """Routes the graph to the end node or terminates depending on status."""
     if state.get("conversation_status") == "COMPLETED":
         return "end_conversation"
     return END
 
-# Build the LangGraph workflow
+# Define the state graph
 workflow_graph = StateGraph(GraphState)
 
-# Add nodes
+# Set up nodes
 workflow_graph.add_node("conversation", conversation_node)
 workflow_graph.add_node("llm", llm_node)
 workflow_graph.add_node("end_conversation", end_conversation_node)
 
-# Set entry point
+# Entry point
 workflow_graph.set_entry_point("conversation")
 
-# Define edges
+# Flow edges
 workflow_graph.add_edge("conversation", "llm")
 workflow_graph.add_conditional_edges(
     "llm",
@@ -83,5 +82,5 @@ workflow_graph.add_conditional_edges(
 )
 workflow_graph.add_edge("end_conversation", END)
 
-# Compile graph
+# Compile
 app_graph = workflow_graph.compile()

@@ -8,7 +8,7 @@ logger = logging.getLogger("voice_bot")
 
 
 class GeminiService:
-    """Wrapper service for Google Gemini SDK GenAI client with key rotation."""
+    """Manages the GenAI client with key rotation."""
 
     _keys: List[str] = []
     _current_index = 0

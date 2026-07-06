@@ -10,13 +10,13 @@ from app.core.config_manager import ConfigurationManager
 logger = logging.getLogger("voice_bot")
 
 class TextToSpeechService:
-    """Service to convert bot response text into spoken audio using Google Gemini TTS API with key rotation."""
+    """Converts response text to voice using Gemini TTS (with OpenAI/Google Translate fallbacks)."""
 
     @classmethod
     def synthesize(cls, text: str) -> Optional[str]:
-        """Synthesizes text into spoken audio, returning a base64 Data URL string."""
+        """Generates spoken audio from text and returns a base64 WAV/MP3 data URL."""
         
-        # --- Layer 1: Google Gemini TTS with Key Rotation ---
+        # Layer 1: Gemini TTS with key rotation
         model = ConfigurationManager.get_gemini_tts_model()
         max_attempts = 4
         
@@ -65,9 +65,8 @@ class TextToSpeechService:
                 
             except Exception as e:
                 logger.warning(f"Gemini TTS attempt {attempt+1} failed with error: {e}")
-                # Rotate and try next key
 
-        # --- Layer 2: OpenAI TTS Fallback ---
+        # Layer 2: OpenAI TTS Fallback
         try:
             from app.llm.openai_service import OpenAIService
             openai_client = OpenAIService._get_client()
@@ -87,7 +86,7 @@ class TextToSpeechService:
         except Exception as e:
             logger.error(f"OpenAI TTS fallback failed: {e}. Trying public translator fallback...")
 
-        # --- Layer 3: Google Translate Public TTS Fallback ---
+        # Layer 3: Public Google Translate TTS Fallback
         try:
             logger.info("TTS: Attempting public Google Translate TTS fallback...")
             import urllib.parse
@@ -110,7 +109,7 @@ class TextToSpeechService:
 
     @classmethod
     def _pcm_to_wav(cls, pcm_data: bytes, sample_rate: int = 24000) -> bytes:
-        """Converts raw 16-bit mono PCM audio data into a playable WAV container."""
+        """Wraps raw 16-bit mono PCM bytes in a WAV container."""
         wav_buf = io.BytesIO()
         with wave.open(wav_buf, "wb") as wav_file:
             wav_file.setnchannels(1)      # Mono
